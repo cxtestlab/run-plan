@@ -1,0 +1,78 @@
+name: CX Testlab run plan
+description: Run a CX Testlab test plan (real test calls) and fail the job when it does not pass.
+author: CXFabric, LLC
+branding:
+  icon: phone-call
+  color: blue
+
+inputs:
+  workspace-url:
+    description: Your workspace address, for example https://<host>/<workspace>
+    required: true
+  token:
+    description: An API token with "Read, write & run calls" access. Pass it from a secret.
+    required: true
+  plan:
+    description: The test plan ID, from the plan's address in the portal.
+    required: true
+  scenarios:
+    description: Run only these scenarios, counting from 0, for example "0,2".
+    required: false
+    default: ""
+  test-record:
+    description: A test data record (name or ID) that fills the plan's values for this run.
+    required: false
+    default: ""
+  collection:
+    description: A test data collection. Runs the plan once per record, one call at a time.
+    required: false
+    default: ""
+  wait:
+    description: Wait for the result ("true") or only start the run ("false").
+    required: false
+    default: "true"
+  fail-on:
+    description: The results that fail the job, from fail, inconclusive and not_evaluated.
+    required: false
+    default: "fail,inconclusive,not_evaluated"
+  timeout-minutes:
+    description: How long to wait for the run. Default 20, or 20 per record for a collection.
+    required: false
+    default: ""
+  key-scope:
+    description: A different value for each use of this action that runs the same plan in one job, and per matrix leg, so each places its own call.
+    required: false
+    default: ""
+
+outputs:
+  verdict:
+    description: pass, fail, inconclusive or not_evaluated; started when wait is false; stopped, failed or error when the run did not finish.
+    value: ${{ steps.run.outputs.verdict }}
+  run-id:
+    description: The run's ID (empty for a collection).
+    value: ${{ steps.run.outputs.run-id }}
+  run-url:
+    description: The run's page in the portal.
+    value: ${{ steps.run.outputs.run-url }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      # Inputs reach the script only as environment values, never inside the command.
+      env:
+        TESTLAB_URL: ${{ inputs.workspace-url }}
+        TESTLAB_TOKEN: ${{ inputs.token }}
+        TESTLAB_PLAN: ${{ inputs.plan }}
+        TESTLAB_SCENARIOS: ${{ inputs.scenarios }}
+        TESTLAB_TEST_RECORD: ${{ inputs.test-record }}
+        TESTLAB_COLLECTION: ${{ inputs.collection }}
+        TESTLAB_FAIL_ON: ${{ inputs.fail-on }}
+        TESTLAB_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        TESTLAB_KEY_SCOPE: ${{ inputs.key-scope }}
+        INPUT_WAIT: ${{ inputs.wait }}
+      run: |
+        if [ "$INPUT_WAIT" = "false" ]; then export TESTLAB_WAIT=0; fi
+        [ -n "$TESTLAB_TIMEOUT_MINUTES" ] || unset TESTLAB_TIMEOUT_MINUTES
+        node "$GITHUB_ACTION_PATH/testlab-ci.mjs" "$TESTLAB_PLAN"
