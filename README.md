@@ -65,7 +65,7 @@ jobs:
 - Every run is a real call and counts towards the workspace's hourly call limit. The workspace's calling switch and allowed numbers apply.
 - A retried request within one attempt of a job never starts a second run. Re-running the job starts a new one. Using the action twice in one job for the same plan, or in matrix legs, needs a different `key-scope` each time; without it, the second start returns the first run instead of placing a new call.
 - The token never appears in logs, outputs or the summary. Transcript text is not printed.
-- The runner needs Node 18 or later. GitHub-hosted runners have it.
+- The runner needs Node 20 or later. GitHub-hosted runners have it.
 
 ## Upgrades
 

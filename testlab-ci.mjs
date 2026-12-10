@@ -6,7 +6,7 @@
 // Starts one run of the plan (this places a real call), waits for it to finish,
 // asks for Assess with AI so outcome checks are decided, then prints each
 // scenario's result. Exit code: 0 passed, 1 failed or inconclusive, 2 error.
-// The token needs run access (Administration › API tokens). Node 18+; no packages.
+// The token needs run access (Administration › API tokens). Node 20+; no packages.
 // TESTLAB_SCENARIOS=0,2 runs only those scenarios of the plan (counting from 0).
 // TESTLAB_TEST_RECORD="Test customer B" (a name or id from the test data bank)
 // fills the plan's {{values}} from that record for this run only.
@@ -23,8 +23,22 @@
 // In GitHub Actions the script also sets the step outputs verdict, run-id and run-url, adds
 // a result table to the job summary, and keys each start by the workflow run and attempt,
 // so a retried request never dials twice.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+
+// Everything printed is one line per call: text from the workspace (plan, scenario and
+// record names, messages) can't start a new line, so it can't become a CI workflow command.
+// In GitHub Actions, workflow commands are also switched off for the whole run.
+const oneLine = (v) => String(v).replace(/[\r\n\u2028\u2029]+/g, ' ');
+for (const level of ['log', 'error', 'warn', 'info']) {
+  const write = console[level].bind(console);
+  console[level] = (...parts) => write(parts.map(oneLine).join(' '));
+}
+if (process.env.GITHUB_ACTIONS === 'true') {
+  const resume = randomBytes(16).toString('hex');
+  process.stdout.write(`::stop-commands::${resume}\n`);
+  process.on('exit', () => process.stdout.write(`::${resume}::\n`));
+}
 
 const base = String(process.env.TESTLAB_URL || '').replace(/\/+$/, '');
 const token = process.env.TESTLAB_TOKEN || '';
@@ -46,6 +60,12 @@ const trigger = ['schedule', 'ci'].includes(process.env.TESTLAB_TRIGGER) ? proce
 
 const fail = (message, code = 2) => { console.error(`testlab: ${message}`); process.exit(code); };
 if (!base || !token || !planId) fail('set TESTLAB_URL and TESTLAB_TOKEN, and pass the test plan ID');
+// The token only travels encrypted; plain http is for a server on this machine.
+let baseUrl;
+try { baseUrl = new URL(base); } catch { fail('TESTLAB_URL must be the workspace address, https://<host>/<workspace>'); }
+const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(baseUrl.hostname);
+if (baseUrl.protocol !== 'https:' && !(baseUrl.protocol === 'http:' && localHost)) fail('TESTLAB_URL must start with https://');
+if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash) fail('TESTLAB_URL must be the workspace address only');
 if ([...failOn].some((v) => !RESULTS.includes(v))) fail(`TESTLAB_FAIL_ON takes ${RESULTS.join(', ')}`);
 
 // An Idempotency-Key for a start. In GitHub Actions it is the same for every retry within one
@@ -78,13 +98,27 @@ function report({ verdict, runId = '', rows = [], title }) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
 }
 
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
-  const res = await fetch(`${base}/api/v1${path}`, {
-    method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000),
-  });
+// The API never redirects; a redirect is refused, so the token is never re-sent elsewhere.
+// A busy workspace (429) is retried at most 6 times, waiting 1-60 s as it asks.
+async function api(path, { method = 'GET', body, headers = {} } = {}, tries = 0) {
+  let res;
+  try {
+    res = await fetch(`${base}/api/v1${path}`, {
+      method, redirect: 'error',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000),
+    });
+  } catch (e) {
+    fail(`could not reach the workspace (${e.name === 'TimeoutError' ? 'timed out' : 'connection failed or redirected'})`);
+  }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 429) { await sleep(Number(res.headers.get('retry-after') || 10) * 1000); return api(path, { method, body, headers }); }
+  if (res.status === 429) {
+    if (tries >= 6) fail('the workspace is busy (429); try again later');
+    const header = res.headers.get('retry-after');
+    const asked = header === null || header.trim() === '' ? NaN : Number(header);
+    await sleep((Number.isFinite(asked) ? Math.min(Math.max(asked, 1), 60) : 10) * 1000);
+    return api(path, { method, body, headers }, tries + 1);
+  }
   return { status: res.status, data };
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
