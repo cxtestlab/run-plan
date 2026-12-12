@@ -2,6 +2,8 @@
 
 Runs a CX Testlab test plan from a GitHub workflow and fails the job when the plan does not pass. Each run places real test calls into your IVR or voice AI agent, waits for the result, asks for Assess with AI so outcome checks are decided, and writes one row per scenario to the job summary.
 
+Pipeline runs come with the Team and Enterprise plans.
+
 ## Setup
 
 1. In CX Testlab, open **Administration › API tokens** and create a token with **Read, write & run calls** access.
